@@ -66,6 +66,34 @@ const token = await create({
 });
 ```
 
+## Deciding permissions by the installation
+
+`getInstallation` returns the installation of `owner` or `enterprise`, including
+the permissions granted to it. Use it to request a permission only when the app
+has it, because GitHub fails to create a token with a permission the
+installation doesn't have.
+
+Pass the installation to `create` so that it doesn't get the installation again.
+
+```ts
+import { create, getInstallation } from "@suzuki-shunsuke/github-app-token";
+
+const installation = await getInstallation({
+  octokit: appOctokit,
+  owner: "suzuki-shunsuke",
+});
+const token = await create({
+  octokit: appOctokit,
+  owner: "suzuki-shunsuke",
+  repositories: ["tfcmt"],
+  // Request workflows:write only if the installation has it.
+  permissions: installation.permissions.workflows === "write"
+    ? { contents: "write", workflows: "write" }
+    : { contents: "write" },
+  installation,
+});
+```
+
 ## The client
 
 `Client` is declared structurally, covering only the `request` method this

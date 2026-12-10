@@ -3,8 +3,11 @@ import { Octokit } from "@octokit/rest";
 import {
   type Client,
   create,
+  getInstallation,
   hasExpired,
   type Inputs,
+  type Installation,
+  type InstallationInputs,
   revoke,
 } from "./main.ts";
 
@@ -121,6 +124,119 @@ Deno.test("create targets an enterprise installation", async () => {
     parameters: { enterprise: "test-enterprise" },
   });
   assertEquals(octokit.requests[1].parameters?.installation_id, 54321);
+});
+
+Deno.test("getInstallation returns the permissions of the installation", async () => {
+  const octokit = new FakeClient({
+    "GET /users/{username}/installation": {
+      id: 12345,
+      app_slug: "test-app",
+      permissions: { contents: "write", workflows: "write" },
+    },
+  });
+
+  const installation = await getInstallation({
+    octokit,
+    owner: "suzuki-shunsuke",
+  });
+
+  assertEquals(installation, {
+    id: 12345,
+    appSlug: "test-app",
+    permissions: { contents: "write", workflows: "write" },
+  });
+  assertEquals(octokit.requests, [
+    {
+      route: "GET /users/{username}/installation",
+      parameters: { username: "suzuki-shunsuke" },
+    },
+  ]);
+});
+
+Deno.test("getInstallation targets an enterprise installation", async () => {
+  const octokit = new FakeClient({
+    "GET /enterprises/{enterprise}/installation": {
+      id: 54321,
+      app_slug: "test-app",
+      permissions: { organization_administration: "read" },
+    },
+  });
+
+  const installation = await getInstallation({
+    octokit,
+    enterprise: "test-enterprise",
+  });
+
+  assertEquals(installation.id, 54321);
+  assertEquals(installation.permissions, {
+    organization_administration: "read",
+  });
+  assertEquals(octokit.requests[0], {
+    route: "GET /enterprises/{enterprise}/installation",
+    parameters: { enterprise: "test-enterprise" },
+  });
+});
+
+Deno.test("create doesn't get the installation if it's passed", async () => {
+  const octokit = new FakeClient({
+    "POST /app/installations/{installation_id}/access_tokens": {
+      token: "ghs_test",
+      expires_at: "2100-01-01T00:00:00Z",
+    },
+  });
+
+  // The result of getInstallation, which has permissions too, can be passed.
+  const installation: Installation = {
+    id: 12345,
+    appSlug: "test-app",
+    permissions: { contents: "write" },
+  };
+  const token = await create({
+    octokit,
+    owner: "suzuki-shunsuke",
+    permissions: { contents: "write" },
+    installation,
+  });
+
+  assertEquals(token, {
+    token: "ghs_test",
+    expiresAt: "2100-01-01T00:00:00Z",
+    installationId: 12345,
+    appSlug: "test-app",
+  });
+  assertEquals(octokit.requests, [
+    {
+      route: "POST /app/installations/{installation_id}/access_tokens",
+      parameters: {
+        installation_id: 12345,
+        permissions: { contents: "write" },
+        repositories: undefined,
+      },
+    },
+  ]);
+});
+
+Deno.test("InstallationInputs requires either owner or enterprise", () => {
+  const octokit = new FakeClient();
+
+  const withOwner: InstallationInputs = { octokit, owner: "suzuki-shunsuke" };
+  const withEnterprise: InstallationInputs = {
+    octokit,
+    enterprise: "test-enterprise",
+  };
+  // @ts-expect-error owner and enterprise are mutually exclusive.
+  const withBoth: InstallationInputs = {
+    octokit,
+    owner: "suzuki-shunsuke",
+    enterprise: "test-enterprise",
+  };
+  // @ts-expect-error Either owner or enterprise is required.
+  const withNeither: InstallationInputs = { octokit };
+
+  assertEquals(
+    [withOwner, withEnterprise, withBoth, withNeither].length,
+    4,
+  );
 });
 
 Deno.test("Inputs requires either owner or enterprise", () => {
