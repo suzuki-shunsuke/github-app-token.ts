@@ -53,6 +53,25 @@
  * });
  * ```
  *
+ * @example
+ * ```ts
+ * // Request a permission only when the installation has it.
+ * import { getInstallation } from "@suzuki-shunsuke/github-app-token";
+ *
+ * const installation = await getInstallation({
+ *   octokit: appOctokit,
+ *   owner: "suzuki-shunsuke",
+ * });
+ * const token = await create({
+ *   octokit: appOctokit,
+ *   owner: "suzuki-shunsuke",
+ *   permissions: installation.permissions.workflows === "write"
+ *     ? { contents: "write", workflows: "write" }
+ *     : { contents: "write" },
+ *   installation, // create doesn't get the installation again.
+ * });
+ * ```
+ *
  * @module
  */
 
@@ -86,6 +105,13 @@ export type CommonInputs = {
    */
   octokit: Client;
   permissions?: Permissions;
+  /**
+   * The installation which getInstallation returned.
+   *
+   * When it's set, create doesn't get the installation again.
+   * It must be the installation of owner or enterprise.
+   */
+  installation?: InstallationRef;
 };
 
 /** Inputs targeting the installation of a user or an organization. */
@@ -112,6 +138,39 @@ export type EnterpriseInputs = CommonInputs & {
  */
 export type Inputs = OwnerInputs | EnterpriseInputs;
 
+/** The part of an installation which create needs. */
+export type InstallationRef = {
+  id: number;
+  /** The slug of the GitHub App, as GitHub reports it for the installation. */
+  appSlug: string;
+};
+
+/** A GitHub App installation. */
+export type Installation = InstallationRef & {
+  /** The permissions granted to the installation. */
+  permissions: Permissions;
+};
+
+/**
+ * Inputs of the getInstallation function.
+ *
+ * owner and enterprise are mutually exclusive.
+ * Either of them must be set.
+ */
+export type InstallationInputs =
+  & {
+    /** An Octokit client authenticated as a GitHub App. */
+    octokit: Client;
+  }
+  & (
+    | { owner: string; enterprise?: never }
+    | {
+      /** The slug of the enterprise account. */
+      enterprise: string;
+      owner?: never;
+    }
+  );
+
 export type Token = {
   token: string;
   expiresAt: string;
@@ -137,10 +196,17 @@ const request = async <T>(
   return response.data as T;
 };
 
-/** This function generates a new installation access token. */
-export const create = async (
-  inputs: Inputs,
-): Promise<Token> => {
+/**
+ * This function gets the installation of a user, an organization, or an
+ * enterprise account.
+ *
+ * It lets you decide the permissions of a token by the permissions granted to
+ * the installation. Pass the result to create so that it doesn't get the
+ * installation again.
+ */
+export const getInstallation = async (
+  inputs: InstallationInputs,
+): Promise<Installation> => {
   const installation = inputs.enterprise
     ? await request<components["schemas"]["installation"]>(
       inputs.octokit,
@@ -157,6 +223,18 @@ export const create = async (
         username: inputs.owner,
       },
     );
+  return {
+    id: installation.id,
+    appSlug: installation.app_slug,
+    permissions: installation.permissions,
+  };
+};
+
+/** This function generates a new installation access token. */
+export const create = async (
+  inputs: Inputs,
+): Promise<Token> => {
+  const installation = inputs.installation ?? await getInstallation(inputs);
   const token = await request<components["schemas"]["installation-token"]>(
     inputs.octokit,
     "POST /app/installations/{installation_id}/access_tokens",
@@ -170,7 +248,7 @@ export const create = async (
     token: token.token,
     expiresAt: token.expires_at,
     installationId: installation.id,
-    appSlug: installation.app_slug,
+    appSlug: installation.appSlug,
   };
 };
 
